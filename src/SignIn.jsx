@@ -1,71 +1,153 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from './api'
 
-export default function SignIn({ onDone }) {
-  const [email, setEmail] = useState('')
-  const [code, setCode] = useState('')
-  const [step, setStep] = useState('email')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+// The client's own sign-in link, e.g. app.dhwebsiteservices.co.uk/rctpride.
+const slug = () => (location.pathname.match(/^\/([a-z0-9][a-z0-9-]{1,39})\/?$/) || [])[1] || null
+export const setToken = () => new URLSearchParams(location.search).get('set')
 
-  const sendCode = async (e) => {
-    e.preventDefault()
-    setBusy(true); setError('')
-    try {
-      const r = await api('auth/start', { method: 'POST', body: { email } })
-      if (r.dev_code) setCode(r.dev_code)
-      setStep('code')
-    } catch (err) { setError(err.message) }
-    setBusy(false)
-  }
-
-  const verify = async (e) => {
-    e.preventDefault()
-    setBusy(true); setError('')
-    try {
-      await api('auth/verify', { method: 'POST', body: { email, code } })
-      onDone()
-    } catch (err) { setError(err.message); setBusy(false) }
-  }
-
+function Shell({ business, children }) {
   return (
     <main className="signin">
       <div className="signin__box">
         <a className="brand" href="https://www.dhwebsiteservices.co.uk/">
           <img src="/dh-logo-icon.png" alt="" /> DH Website Services
         </a>
-
-        {step === 'email' ? (
-          <form onSubmit={sendCode}>
-            <h1>Client area</h1>
-            <p className="lead">See your website, ask for changes, and find your invoices and documents. Sign in with the email address we set up for you.</p>
-            <div className="field">
-              <label htmlFor="email">Email address</label>
-              <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <button className="btn" style={{ width: '100%' }} disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button>
-            {error && <p className="error" role="alert">{error}</p>}
-          </form>
-        ) : (
-          <form onSubmit={verify}>
-            <h1>Check your email</h1>
-            <p className="lead">If <strong>{email}</strong> is set up for the client area, we have sent it a 6-digit code. It works for 10 minutes.</p>
-            <div className="field">
-              <label htmlFor="code">Code</label>
-              <input id="code" className="code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={7} required value={code} onChange={(e) => setCode(e.target.value)} />
-            </div>
-            <button className="btn" style={{ width: '100%' }} disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
-            {error && <p className="error" role="alert">{error}</p>}
-            <p className="hint" style={{ marginTop: 16 }}>
-              No email? Check your junk folder, or <button type="button" className="link" onClick={() => { setStep('email'); setCode(''); setError('') }}>try another address</button>.
-            </p>
-          </form>
-        )}
-
+        {business && <p className="signin__for">{business}</p>}
+        {children}
         <div className="signin__help">
           Not set up yet, or stuck? Email <a href="mailto:clients@dhwebsiteservices.co.uk">clients@dhwebsiteservices.co.uk</a> or ring 01443 805303.
         </div>
       </div>
     </main>
+  )
+}
+
+export function SetPassword({ onDone }) {
+  const t = setToken()
+  const [link, setLink] = useState(undefined)
+  const [pw, setPw] = useState('')
+  const [pw2, setPw2] = useState('')
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { api(`auth/link?t=${encodeURIComponent(t)}`).then(setLink).catch((e) => setLink({ error: e.message })) }, [t])
+
+  const submit = async (e) => {
+    e.preventDefault()
+    if (pw !== pw2) return setError('The two passwords don’t match.')
+    setBusy(true); setError('')
+    try {
+      await api('auth/set', { method: 'POST', body: { token: t, password: pw } })
+      history.replaceState(null, '', '/')
+      onDone()
+    } catch (err) { setError(err.message); setBusy(false) }
+  }
+
+  if (link === undefined) return <Shell><p className="hint">Checking your link…</p></Shell>
+  if (link.error) {
+    return (
+      <Shell>
+        <h1>That link has run out</h1>
+        <p className="lead">{link.error}</p>
+        <a className="btn" href="/">Go to sign in</a>
+      </Shell>
+    )
+  }
+  return (
+    <Shell>
+      <form onSubmit={submit}>
+        <h1>{link.kind === 'invite' ? 'Choose your password' : 'Choose a new password'}</h1>
+        <p className="lead">For <strong>{link.email}</strong>. Use at least 10 characters. A few words strung together is easy to remember and hard to guess.</p>
+        <div className="field">
+          <label htmlFor="pw">New password</label>
+          <input id="pw" type={show ? 'text' : 'password'} autoComplete="new-password" required minLength={10} value={pw} onChange={(e) => setPw(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="pw2">Type it again</label>
+          <input id="pw2" type={show ? 'text' : 'password'} autoComplete="new-password" required minLength={10} value={pw2} onChange={(e) => setPw2(e.target.value)} />
+        </div>
+        <label className="check" style={{ marginBottom: 16 }}><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> <span>Show password</span></label>
+        <button className="btn" style={{ width: '100%' }} disabled={busy}>{busy ? 'Saving…' : 'Save and sign in'}</button>
+        {error && <p className="error" role="alert">{error}</p>}
+      </form>
+    </Shell>
+  )
+}
+
+export default function SignIn({ onDone }) {
+  const [business, setBusiness] = useState(null)
+  const [mode, setMode] = useState('login')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState(false)
+
+  useEffect(() => { const s = slug(); if (s) api(`brand/${s}`).then((r) => setBusiness(r.business)).catch(() => {}) }, [])
+
+  const login = async (e) => {
+    e.preventDefault()
+    setBusy(true); setError('')
+    try {
+      await api('auth/login', { method: 'POST', body: { email, password } })
+      onDone()
+    } catch (err) { setError(err.message); setBusy(false) }
+  }
+
+  const forgot = async (e) => {
+    e.preventDefault()
+    setBusy(true); setError('')
+    try {
+      const r = await api('auth/forgot', { method: 'POST', body: { email } })
+      if (r.dev_link) console.log('dev reset link', r.dev_link)
+      setSent(true)
+    } catch (err) { setError(err.message) }
+    setBusy(false)
+  }
+
+  if (mode === 'forgot') {
+    return (
+      <Shell business={business}>
+        {sent ? (
+          <>
+            <h1>Check your email</h1>
+            <p className="lead">If <strong>{email}</strong> is set up, we’ve sent it a link to choose a new password. It works for 2 hours. Check your junk folder if it isn’t there in a minute.</p>
+            <button className="link" onClick={() => { setMode('login'); setSent(false) }}>Back to sign in</button>
+          </>
+        ) : (
+          <form onSubmit={forgot}>
+            <h1>Forgot your password?</h1>
+            <p className="lead">Enter your email and we’ll send you a link to choose a new one.</p>
+            <div className="field">
+              <label htmlFor="email">Email address</label>
+              <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <button className="btn" style={{ width: '100%' }} disabled={busy}>{busy ? 'Sending…' : 'Email me a link'}</button>
+            {error && <p className="error" role="alert">{error}</p>}
+            <p className="hint" style={{ marginTop: 16 }}><button type="button" className="link" onClick={() => { setMode('login'); setError('') }}>Back to sign in</button></p>
+          </form>
+        )}
+      </Shell>
+    )
+  }
+
+  return (
+    <Shell business={business}>
+      <form onSubmit={login}>
+        <h1>{business ? 'Sign in' : 'Client area'}</h1>
+        <p className="lead">{business ? 'Edit your website, see enquiries, ask us for changes and find your invoices.' : 'Edit your website, see enquiries, ask us for changes and find your invoices. Sign in with the email address we set up for you.'}</p>
+        <div className="field">
+          <label htmlFor="email">Email address</label>
+          <input id="email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="password">Password</label>
+          <input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
+        <button className="btn" style={{ width: '100%' }} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        {error && <p className="error" role="alert">{error}</p>}
+        <p className="hint" style={{ marginTop: 16 }}><button type="button" className="link" onClick={() => { setMode('forgot'); setError('') }}>Forgot your password?</button></p>
+      </form>
+    </Shell>
   )
 }

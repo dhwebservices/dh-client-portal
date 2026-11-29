@@ -42,7 +42,7 @@ export default function Enquiries({ data, clientId, reload }) {
     <div className="stack">
       <section className="section">
         <div className="section__top">
-          <h2>Enquiries</h2>
+          <h2>Form entries</h2>
           {list.length > 0 && <button className="btn btn--quiet btn--small" onClick={download}>Download these ({list.length})</button>}
         </div>
         <p className="hint" style={{ marginBottom: 14 }}>Everything sent through the forms on your website. Each one is emailed to you as well, so replying to that email is the quickest way to answer.</p>

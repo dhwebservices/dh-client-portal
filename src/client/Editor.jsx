@@ -42,7 +42,7 @@ async function uploadPhoto(file, clientId, logo) {
   return d.photo
 }
 
-export default function Editor({ clientId, admin }) {
+export default function Editor({ clientId, admin, section: controlled, bare }) {
   const [d, setD] = useState(null)
   const [error, setError] = useState('')
   const [sec, setSec] = useState(() => (location.hash.match(/edit\/([a-z]+)/) || [])[1] || null)
@@ -52,8 +52,21 @@ export default function Editor({ clientId, admin }) {
   if (error) return <p className="error">{error}</p>
   if (!d) return <p className="hint">Loading…</p>
   if (!d.sections.length) return <p className="empty">You don’t have access to any part of the website. Ask whoever runs your account.</p>
-  const section = d.sections.find((s) => s.key === sec) || d.sections[0]
+  const section = d.sections.find((s) => s.key === (controlled !== undefined ? controlled : sec)) || d.sections[0]
   const pick = (k) => { setSec(k); history.replaceState(null, '', `#${admin ? `c/${clientId}/` : ''}edit/${k}`) }
+
+  if (bare) {
+    return (
+      <div className="stack">
+        <p className="hint">{section.intro} Changes go live as soon as you save.</p>
+        {section.collections.map((name) => {
+          const c = d.collections[name]
+          const props = { key: name, name, c, value: d.content[name], meta: d.meta[name], undo: d.undo[name] || 0, site: d.site, clientId, reload: load }
+          return c.list ? <ListEditor {...props} /> : <RecordEditor {...props} />
+        })}
+      </div>
+    )
+  }
 
   return (
     <div className="stack">
@@ -137,8 +150,11 @@ function Summary({ c, item, site }) {
   const pickTag = s.tagPick && c.fields.find((x) => x[0] === s.tagPick)?.[3]?.options?.find(([v]) => v === item[s.tagPick])?.[1]
   const tag = s.tag && item[s.tag[0]] ? s.tag[1] : s.tagField ? item[s.tagField] : pickTag
   const ph = s.photo && item[s.photo]
+  const when = s.date && item[s.date] ? new Date(`${item[s.date]}T12:00:00Z`) : null
+  const wd = when && `${DAYS[when.getUTCDay()]} ${when.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })}${when.getUTCFullYear() !== new Date().getFullYear() ? ` ${when.getUTCFullYear()}` : ''}`
   return (
     <span className="item__sum">
+      {when && <span className="item__when"><b>{when.getUTCDate()}</b><span>{wd}</span></span>}
       {ph && <img className="item__thumb" src={photoSrc(ph, site)} alt="" loading="lazy" />}
       <span className="item__text"><b>{item[s.title] || 'Untitled'}</b>{meta && <span className="meta clip2">{meta}</span>}</span>
       {tag && <span className="pill">{tag}</span>}

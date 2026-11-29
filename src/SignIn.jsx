@@ -1,11 +1,33 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import { useTheme, themeImg } from './theme'
 
 // The client's own sign-in link, e.g. app.dhwebsiteservices.co.uk/rctpride.
 const slug = () => (location.pathname.match(/^\/([a-z0-9][a-z0-9-]{1,39})\/?$/) || [])[1] || null
 export const setToken = () => new URLSearchParams(location.search).get('set')
 
-function Shell({ business, children }) {
+function Shell({ business, theme, children }) {
+  useTheme(theme)
+  if (theme) {
+    return (
+      <main className="t-signin">
+        <div className="t-signin__art">
+          <img className="t-signin__bg" src={themeImg(theme, theme.photo)} alt="" />
+          <div className="t-signin__copy">
+            <img src={themeImg(theme, theme.logo)} alt={business || ''} />
+            <h1>{theme.title}</h1>
+            <p>{theme.strap}</p>
+          </div>
+        </div>
+        <div className="t-signin__panel">
+          <div className="t-signin__box">
+            {children}
+            <p className="t-signin__help">Stuck? Email <a href="mailto:clients@dhwebsiteservices.co.uk">clients@dhwebsiteservices.co.uk</a> or ring DH Website Services on 01443 805303.</p>
+          </div>
+        </div>
+      </main>
+    )
+  }
   return (
     <main className="signin">
       <div className="signin__box">
@@ -23,6 +45,8 @@ function Shell({ business, children }) {
 
 export function SetPassword({ onDone }) {
   const t = setToken()
+  const [brand, setBrand] = useState({ business: null, theme: null })
+  useEffect(() => { const s = slug(); if (s) api(`brand/${s}`).then(setBrand).catch(() => {}) }, [])
   const [link, setLink] = useState(undefined)
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
@@ -37,15 +61,15 @@ export function SetPassword({ onDone }) {
     setBusy(true); setError('')
     try {
       await api('auth/set', { method: 'POST', body: { token: t, password: pw } })
-      history.replaceState(null, '', '/')
+      history.replaceState(null, '', location.pathname)
       onDone()
     } catch (err) { setError(err.message); setBusy(false) }
   }
 
-  if (link === undefined) return <Shell><p className="hint">Checking your link…</p></Shell>
+  if (link === undefined) return <Shell business={brand.business} theme={brand.theme}><p className="hint">Checking your link…</p></Shell>
   if (link.error) {
     return (
-      <Shell>
+      <Shell business={brand.business} theme={brand.theme}>
         <h1>That link has run out</h1>
         <p className="lead">{link.error}</p>
         <a className="btn" href="/">Go to sign in</a>
@@ -53,7 +77,7 @@ export function SetPassword({ onDone }) {
     )
   }
   return (
-    <Shell>
+    <Shell business={brand.business} theme={brand.theme}>
       <form onSubmit={submit}>
         <h1>{link.kind === 'invite' ? 'Choose your password' : 'Choose a new password'}</h1>
         <p className="lead">For <strong>{link.email}</strong>. Use at least 10 characters. A few words strung together is easy to remember and hard to guess.</p>
@@ -74,7 +98,8 @@ export function SetPassword({ onDone }) {
 }
 
 export default function SignIn({ onDone }) {
-  const [business, setBusiness] = useState(null)
+  const [brand, setBrand] = useState({ business: null, theme: null })
+  const business = brand.business
   const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -82,7 +107,7 @@ export default function SignIn({ onDone }) {
   const [error, setError] = useState('')
   const [sent, setSent] = useState(false)
 
-  useEffect(() => { const s = slug(); if (s) api(`brand/${s}`).then((r) => setBusiness(r.business)).catch(() => {}) }, [])
+  useEffect(() => { const s = slug(); if (s) api(`brand/${s}`).then(setBrand).catch(() => {}) }, [])
 
   const login = async (e) => {
     e.preventDefault()
@@ -106,7 +131,7 @@ export default function SignIn({ onDone }) {
 
   if (mode === 'forgot') {
     return (
-      <Shell business={business}>
+      <Shell business={business} theme={brand.theme}>
         {sent ? (
           <>
             <h1>Check your email</h1>
@@ -131,10 +156,10 @@ export default function SignIn({ onDone }) {
   }
 
   return (
-    <Shell business={business}>
+    <Shell business={business} theme={brand.theme}>
       <form onSubmit={login}>
-        <h1>{business ? `Sign in to ${business}` : 'Client area'}</h1>
-        <p className="lead">{business ? 'Edit your website, see enquiries, ask us for changes and find your invoices.' : 'Edit your website, see enquiries, ask us for changes and find your invoices. Sign in with the email address we set up for you.'}</p>
+        <h1>{brand.theme ? 'Sign in' : business ? `Sign in to ${business}` : 'Client area'}</h1>
+        {!brand.theme && <p className="lead">{business ? 'Edit your website, see enquiries, ask us for changes and find your invoices.' : 'Edit your website, see enquiries, ask us for changes and find your invoices. Sign in with the email address we set up for you.'}</p>}
         <div className="field">
           <label htmlFor="email">Email address</label>
           <input id="email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />

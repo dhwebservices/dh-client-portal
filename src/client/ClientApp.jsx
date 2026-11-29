@@ -50,7 +50,7 @@ export default function ClientApp({ me, clientId, admin = false, onBack }) {
 
   return (
     <>
-      {onBack && <button className="link back" onClick={onBack}>← All clients</button>}
+      {onBack && <button className="link back" onClick={onBack}>All clients</button>}
       <div className="page__head">
         <h1>{client.business}</h1>
         {admin && <p>Staff view. Clients see these same tabs, without the edit controls and notes.</p>}

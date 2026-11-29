@@ -5,7 +5,7 @@ const GUIDES = [
   },
   {
     q: 'How do I send you photos or my logo?',
-    a: 'Use Files → From you, or attach them to a change request. Photos straight from your phone are fine. The biggest file size is 10 MB; for videos or very large files, send us a link (WeTransfer, Google Drive, Dropbox).',
+    a: 'Upload them on the Files tab, or attach them to a change request. Photos straight from your phone are fine. The biggest file size is 10 MB; for videos or very large files, send us a link (WeTransfer, Google Drive, Dropbox).',
   },
   {
     q: 'What makes a good website photo?',
@@ -13,7 +13,7 @@ const GUIDES = [
   },
   {
     q: 'How do I approve a design?',
-    a: 'When we have something for you to check, it appears under Project → Designs to approve and we email you. Open it, then press Approve, or Ask for changes and tell us what you’d like different.',
+    a: 'When we have something for you to check, it appears on the Project tab under Designs to approve, and we email you. Open it, then press Approve, or Ask for changes and tell us what you’d like different.',
   },
   {
     q: 'What do the visit stats mean?',

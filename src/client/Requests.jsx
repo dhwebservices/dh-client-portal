@@ -130,7 +130,7 @@ function Thread({ id, admin, clientId, onBack }) {
 
   return (
     <div className="stack">
-      <button className="link back" onClick={back}>← All requests</button>
+      <button className="link back" onClick={back}>Back to all requests</button>
       <section className="section">
         <div className="section__top"><h2>Change request</h2><span className={`pill ${cls}`}>{label}</span></div>
         <div className="thread">

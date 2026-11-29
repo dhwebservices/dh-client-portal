@@ -12,7 +12,6 @@ function Shell({ business, children }) {
         <a className="brand" href="https://www.dhwebsiteservices.co.uk/">
           <img src="/dh-logo-icon.png" alt="" /> DH Website Services
         </a>
-        {business && <p className="signin__for">{business}</p>}
         {children}
         <div className="signin__help">
           Not set up yet, or stuck? Email <a href="mailto:clients@dhwebsiteservices.co.uk">clients@dhwebsiteservices.co.uk</a> or ring 01443 805303.
@@ -134,7 +133,7 @@ export default function SignIn({ onDone }) {
   return (
     <Shell business={business}>
       <form onSubmit={login}>
-        <h1>{business ? 'Sign in' : 'Client area'}</h1>
+        <h1>{business ? `Sign in to ${business}` : 'Client area'}</h1>
         <p className="lead">{business ? 'Edit your website, see enquiries, ask us for changes and find your invoices.' : 'Edit your website, see enquiries, ask us for changes and find your invoices. Sign in with the email address we set up for you.'}</p>
         <div className="field">
           <label htmlFor="email">Email address</label>

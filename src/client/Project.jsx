@@ -28,9 +28,9 @@ export default function Project({ data, admin, clientId, reload }) {
         <ol className="timeline">
           {STAGES.map((s, i) => (
             <li key={s.key} className={i < idx ? 'is-done' : i === idx ? 'is-now' : ''}>
-              <span className="timeline__dot">{i < idx ? '✓' : i + 1}</span>
+              <span className="timeline__state">{i < idx ? 'Done' : i === idx ? 'Now' : ''}</span>
               <div>
-                <p className="timeline__label">{s.label}{i === idx && <span className="pill pill--warn" style={{ marginLeft: 8 }}>Now</span>}</p>
+                <p className="timeline__label">{s.label}</p>
                 <p className="meta">{s.blurb}</p>
                 {i === idx && client.status && <p className="timeline__now"><b>Next:</b> {client.status}</p>}
               </div>

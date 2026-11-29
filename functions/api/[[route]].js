@@ -180,7 +180,9 @@ export async function onRequest(ctx) {
       const m = Object.fromEntries(msgs.results.map((r) => [r.request_id, r]))
       const reqs = requests.results.map((r) => ({ ...r, messages: m[r.id]?.n || 0, last_at: Math.max(r.updated_at || 0, m[r.id]?.last_at || 0, r.created_at) }))
       if (!user.admin) { delete c.check_at; delete c.site_secret_hash }
-      return json({ perms, role: user.admin ? 'staff' : user.role, new_enquiries: newEnq, has_forms: !!bp?.forms, client: c, updates: updates.results, requests: reqs, invoices: perms.billing ? invoices.results : [], documents: documents.results, files: files.results.map(fileRow), approvals: approvals.results, people: people.results, notes: notes.results, stats: st })
+      const theme = bp?.theme ? { ...bp.theme, site: (c.site_url || c.site_origin || c.preview_url || '').replace(/\/+$/, '') } : null
+      const sections = perms.website ? bp.sections.filter((s) => can(user, `site:${s.key}`)).map((s) => ({ key: s.key, title: s.title, view: s.view || '' })) : []
+      return json({ perms, theme, sections, role: user.admin ? 'staff' : user.role, new_enquiries: newEnq, has_forms: !!bp?.forms, client: c, updates: updates.results, requests: reqs, invoices: perms.billing ? invoices.results : [], documents: documents.results, files: files.results.map(fileRow), approvals: approvals.results, people: people.results, notes: notes.results, stats: st })
     }
 
     if (path === 'stats' && method === 'GET') {

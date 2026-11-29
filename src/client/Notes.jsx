@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
 import { api, date, ago } from '../api'
 import { Saver, useForm } from '../ui'
+import People from './People'
 
 /** Staff only: who can sign in for this client, private notes, and history. */
-export default function Notes({ data, clientId, reload }) {
+export default function Notes({ me, data, clientId, reload }) {
   const [activity, setActivity] = useState(null)
   useEffect(() => { api(`admin/activity?client=${clientId}`).then((r) => setActivity(r.activity)).catch(() => setActivity([])) }, [clientId, data])
   return (
     <div className="stack">
-      <People people={data.people} clientId={clientId} reload={reload} />
+      <People clientId={clientId} me={me} staff />
+      <Platform client={data.client} reload={reload} />
       <section className="section staff-only">
         <h2>Private notes</h2>
         <p className="hint" style={{ marginBottom: 12 }}>Only staff can see these. Good for contacts, preferences and anything to remember. Don’t store passwords here.</p>
@@ -43,38 +45,25 @@ function NewNote({ clientId, reload }) {
   )
 }
 
-function People({ people, clientId, reload }) {
-  const [form, set, setForm] = useForm({ email: '', name: '', invite: true })
-  const [note, setNote] = useState('')
+// Staff only: how this client's website connects to the platform.
+function Platform({ client, reload }) {
+  const [form, set] = useForm({ slug: client.slug || '', blueprint: client.blueprint || '', site_origin: client.site_origin || '' })
+  const [secret, setSecret] = useState(null)
+  const [msg, setMsg] = useState('')
   return (
     <section className="section staff-only">
-      <h2>Who can sign in</h2>
-      {people.length === 0 ? <p className="empty">Nobody yet. Add the client’s email below.</p> : (
-        <ul className="list">
-          {people.map((p) => (
-            <li key={p.email} className="row-between">
-              <span style={{ overflowWrap: 'anywhere' }}><strong>{p.name || p.email}</strong>{p.name ? <span className="meta"> · {p.email}</span> : null}</span>
-              <span className="meta">
-                {p.last_seen ? `Last in ${ago(p.last_seen)}` : 'Not signed in yet'}{p.notify === 0 ? ' · emails off' : ''} · <button className="link" onClick={async () => { await api(`admin/people?email=${encodeURIComponent(p.email)}`, { method: 'DELETE' }); reload() }}>Remove</button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="edit">
-        <Saver label="Add person" quiet reset={() => setForm({ email: '', name: '', invite: true })} onSave={async () => {
-          const r = await api('admin/people', { method: 'POST', body: { client: clientId, ...form } })
-          setNote(form.invite ? (r.invited ? 'Added, and the invite email has gone.' : 'Added, but the invite email did not send.') : 'Added.')
-          reload()
-        }}>
-          <div className="row">
-            <div className="field"><label>Name</label><input value={form.name} onChange={set('name')} /></div>
-            <div className="field"><label>Email</label><input type="email" value={form.email} onChange={set('email')} /></div>
-          </div>
-          <label className="check"><input type="checkbox" checked={form.invite} onChange={set('invite')} /> <span>Email them an invite now</span></label>
-        </Saver>
-        {note && <p className="done">{note}</p>}
-      </div>
+      <h2>Website platform</h2>
+      <p className="hint" style={{ marginBottom: 12 }}>The sign-in link, which editor they get, and where their site lives. The site kit on their site needs the site key and secret below.</p>
+      <Saver onSave={async () => { await api(`admin/clients/${client.id}`, { method: 'PATCH', body: form }); reload() }}>
+        <div className="row">
+          <div className="field"><label htmlFor="sl">Sign-in link</label><input id="sl" placeholder="rctpride" value={form.slug} onChange={set('slug')} /><span className="meta">app.dhwebsiteservices.co.uk/{form.slug || '…'}</span></div>
+          <div className="field"><label htmlFor="bp">Editor</label><select id="bp" value={form.blueprint} onChange={set('blueprint')}><option value="">None</option><option value="rctpride">RCT Pride</option></select></div>
+        </div>
+        <div className="field"><label htmlFor="so">Site address (where the site kit runs)</label><input id="so" placeholder="https://rctpride-preview.pages.dev" value={form.site_origin} onChange={set('site_origin')} /></div>
+      </Saver>
+      <p className="meta" style={{ marginTop: 12 }}>Site key: <code>{client.site_key || 'none'}</code> · secret {client.site_secret_hash ? 'set' : 'not set'} · <button className="link" onClick={async () => { const r = await api(`admin/clients/${client.id}/site-secret`, { method: 'POST' }); setSecret(r); reload() }}>Make a new secret</button> · <button className="link" onClick={async () => { const r = await api(`admin/clients/${client.id}/refresh`, { method: 'POST' }); setMsg(r.ok ? 'The site answered and refreshed.' : 'The site didn’t answer.') }}>Test the connection</button></p>
+      {secret && <p className="status" style={{ marginTop: 10 }}><span>Put this on the site as the DH_SITE_SECRET secret now. It isn’t shown again: <code style={{ overflowWrap: 'anywhere' }}>{secret.secret}</code></span></p>}
+      {msg && <p className="done">{msg}</p>}
     </section>
   )
 }

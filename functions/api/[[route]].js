@@ -1,12 +1,12 @@
 // DH client area API.
 //
-// Sign-in is an emailed 6-digit code: no passwords, no Microsoft account.
-// Clients see only their own business. Staff see every client and can edit.
+// Sign-in is email and password (lib/auth.js). Clients see only their own
+// business, limited by their role (lib/core.js). Staff see every client and
+// can edit. Website editing and enquiries are in lib/website.js.
 // Owners (OWNERS in wrangler.toml) are staff who can also add and remove
 // staff on the Team page; other staff live in the staff table. All data is in
 // this project's private D1 database.
 
-const DAY = 86400000
 const MB = 1024 * 1024
 const MAX_FILE = 10 * MB
 const CHUNK = MB
@@ -22,77 +22,9 @@ const FILE_TYPES = {
 }
 const EXT_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', heif: 'image/heif', pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', zip: 'application/zip' }
 
-const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } })
-class Err extends Error { constructor(status, msg) { super(msg); this.status = status } }
-
-const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
-const sha = async (v) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)))
-const token = (n = 32) => hex(crypto.getRandomValues(new Uint8Array(n)))
-const code6 = () => { let n; do { n = crypto.getRandomValues(new Uint32Array(1))[0] } while (n >= 4e9); return String(n % 1e6).padStart(6, '0') }
-const cookie = (req, name) => (req.headers.get('cookie') || '').split(';').map((c) => c.trim().split('=')).find(([k]) => k === name)?.[1]
-const COOKIE = 'dhc_session'
-const setCookie = (v, maxAge) => `${COOKIE}=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`
-const isEmail = (s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)
-const clean = (s, max = 2000) => String(s ?? '').trim().slice(0, max)
-const url = (s) => { const v = clean(s, 500); if (!v) return null; if (!/^https:\/\//i.test(v)) throw new Err(400, 'Links must start with https://'); return v }
-const ymdOf = (ms) => new Date(ms).toISOString().slice(0, 10)
-const monthOf = (ms) => new Date(ms).toISOString().slice(0, 7)
-
-async function body(req) { try { return await req.json() } catch { return {} } }
-const owners = (env) => String(env.OWNERS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)
-const nameFrom = (email) => email.split('@')[0].replace(/^./, (c) => c.toUpperCase())
-const staffRow = (env, email) => env.DB.prepare('SELECT * FROM staff WHERE email = ?').bind(email).first()
-const isStaff = async (env, email) => owners(env).includes(email) || !!(await staffRow(env, email))
-
-async function whoAmI(req, env) {
-  const t = cookie(req, COOKIE)
-  if (!t) return null
-  const s = await env.DB.prepare('SELECT email FROM sessions WHERE token_hash = ? AND expires_at > ?').bind(await sha(t), Date.now()).first()
-  if (!s) return null
-  if (owners(env).includes(s.email)) return { email: s.email, admin: true, owner: true, name: nameFrom(s.email) }
-  const st = await staffRow(env, s.email)
-  if (st) {
-    await env.DB.prepare('UPDATE staff SET last_seen = ? WHERE email = ?').bind(Date.now(), st.email).run()
-    return { email: st.email, admin: true, owner: false, name: st.name || nameFrom(st.email) }
-  }
-  const p = await env.DB.prepare('SELECT * FROM people WHERE email = ?').bind(s.email).first()
-  if (!p) return null
-  await env.DB.prepare('UPDATE people SET last_seen = ? WHERE email = ?').bind(Date.now(), p.email).run()
-  return { email: p.email, admin: false, name: p.name, client_id: p.client_id, notify: p.notify !== 0 }
-}
-
-// Queue a one-time job and ask the main site to send it (see MAIL_RELAY).
-async function mail(env, request, template, to, data) {
-  const id = token(24)
-  await env.DB.prepare('INSERT INTO mail_jobs (id, template, recipient, data, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, template, to, JSON.stringify(data), Date.now()).run()
-  const origin = new URL(request.url).origin
-  const app = /\.dh-client-portal\.pages\.dev$/.test(new URL(request.url).hostname) ? origin : undefined
-  const r = await fetch(env.MAIL_RELAY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job: id, app }) })
-  return r.ok
-}
-
-const clientFor = async (env, user, requested) => {
-  const id = user.admin ? requested : user.client_id
-  if (!id) throw new Err(400, 'Pick a client.')
-  const c = await env.DB.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first()
-  if (!c) throw new Err(404, 'No such client.')
-  return c
-}
-
-const log = (env, user, clientId, action) => env.DB.prepare('INSERT INTO activity (client_id, actor, staff, action, created_at) VALUES (?, ?, ?, ?, ?)')
-  .bind(clientId || null, user.name || user.email, user.admin ? 1 : 0, action.slice(0, 300), Date.now()).run()
-
-// Email everyone at the client who wants updates. Runs after the response.
-function notifyClient(ctx, c, kind, title, text = '') {
-  ctx.waitUntil((async () => {
-    const { results } = await ctx.env.DB.prepare('SELECT email, name FROM people WHERE client_id = ? AND notify != 0').bind(c.id).all()
-    for (const p of results) await mail(ctx.env, ctx.request, 'notify', p.email, { kind, business: c.business, name: p.name || '', title: clean(title, 140), text: clean(text, 600) }).catch(() => {})
-  })())
-}
-// Tell our own inbox something happened on the client side.
-function alertUs(ctx, user, c, what, text = '') {
-  ctx.waitUntil(mail(ctx.env, ctx.request, 'alert', null, { who: user.name || user.email, email: user.email, business: c.business, what: clean(what, 140), text: clean(text, 2000) }).catch(() => {}))
-}
+import { DAY, json, Err, sha, token, clean, url, ymdOf, monthOf, body, owners, isEmail, isStaff, whoAmI, mail, clientFor, log, notifyClient, alertUs, can, need, COOKIE, cookie, setCookie } from '../../lib/core.js'
+import { authRoutes, peopleRoutes } from '../../lib/auth.js'
+import { siteRoutes, websiteRoutes, blueprintFor } from '../../lib/website.js'
 
 // Up/down check, at most every 10 minutes per client.
 async function checkSite(env, c) {
@@ -183,47 +115,16 @@ export async function onRequest(ctx) {
       return new Response(null, { status: 204, headers: cors })
     }
 
+    // ---------------- the client's own website (site kit), signed in its own way
+    const site = await siteRoutes(ctx, path, method)
+    if (site) return site
+
     // Writes need this header, which a cross-site form can't send.
     if (method !== 'GET' && request.headers.get('x-dhc') !== '1') throw new Err(400, 'Bad request.')
 
     // ---------------- sign-in
-    if (path === 'auth/start' && method === 'POST') {
-      const email = clean((await body(request)).email, 200).toLowerCase()
-      if (!isEmail(email)) throw new Err(400, 'Enter your email address.')
-      const known = await isStaff(env, email) || await env.DB.prepare('SELECT 1 FROM people WHERE email = ?').bind(email).first()
-      // Same answer either way, so the form can't be used to test addresses.
-      if (!known) return json({ ok: true })
-      const now = Date.now()
-      const c = await env.DB.prepare('SELECT * FROM codes WHERE email = ?').bind(email).first()
-      if (c?.locked_until > now) throw new Err(429, 'Too many wrong codes. Try again in 15 minutes.')
-      if (c?.last_sent > now - 45000) return json({ ok: true })
-      const code = code6()
-      await env.DB.prepare('INSERT INTO codes (email, code_hash, expires_at, attempts, last_sent) VALUES (?, ?, ?, 0, ?) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = CASE WHEN codes.locked_until IS NOT NULL AND codes.locked_until <= excluded.last_sent THEN 0 ELSE codes.attempts END, locked_until = CASE WHEN codes.locked_until IS NOT NULL AND codes.locked_until <= excluded.last_sent THEN NULL ELSE codes.locked_until END, last_sent = excluded.last_sent')
-        .bind(email, await sha(`${email}:${code}`), now + 10 * 60000, now).run()
-      if (env.DEV_ECHO === '1' && new URL(request.url).hostname === 'localhost') return json({ ok: true, dev_code: code })
-      if (!await mail(env, request, 'code', email, { code })) throw new Err(502, 'We could not send the code. Please try again, or ring 01443 805303.')
-      return json({ ok: true })
-    }
-
-    if (path === 'auth/verify' && method === 'POST') {
-      const b = await body(request)
-      const email = clean(b.email, 200).toLowerCase()
-      const code = String(b.code || '').replace(/\D/g, '')
-      const c = await env.DB.prepare('SELECT * FROM codes WHERE email = ?').bind(email).first()
-      const now = Date.now()
-      if (c?.locked_until > now) throw new Err(429, 'Too many wrong codes. Try again in 15 minutes.')
-      if (!c || !c.code_hash || c.expires_at < now) throw new Err(400, 'That code has run out. Ask for a new one.')
-      if (c.code_hash !== await sha(`${email}:${code}`)) {
-        const attempts = c.attempts + 1
-        await env.DB.prepare('UPDATE codes SET attempts = ?, locked_until = ?, code_hash = CASE WHEN ? >= 5 THEN NULL ELSE code_hash END WHERE email = ?').bind(attempts, attempts >= 5 ? now + 15 * 60000 : null, attempts, email).run()
-        throw new Err(400, attempts >= 5 ? 'Too many wrong codes. Try again in 15 minutes.' : `That code isn't right. ${5 - attempts} ${5 - attempts === 1 ? 'try' : 'tries'} left.`)
-      }
-      await env.DB.prepare('UPDATE codes SET code_hash = NULL, attempts = 0 WHERE email = ?').bind(email).run()
-      const t = token()
-      await env.DB.prepare('INSERT INTO sessions (token_hash, email, created_at, expires_at) VALUES (?, ?, ?, ?)').bind(await sha(t), email, now, now + 30 * DAY).run()
-      await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now).run()
-      return json({ ok: true }, 200, { 'set-cookie': setCookie(t, 30 * 86400) })
-    }
+    const auth = await authRoutes(ctx, path, method)
+    if (auth) return auth
 
     if (path === 'auth/signout' && method === 'POST') {
       const t = cookie(request, COOKIE)
@@ -237,7 +138,8 @@ export async function onRequest(ctx) {
 
     if (path === 'me' && method === 'GET') {
       const client = user.admin ? null : await env.DB.prepare('SELECT * FROM clients WHERE id = ?').bind(user.client_id).first()
-      return json({ ...user, client })
+      const hasPassword = !!(await env.DB.prepare('SELECT 1 FROM passwords WHERE email = ?').bind(user.email).first())
+      return json({ ...user, client, has_password: hasPassword })
     }
 
     if (path === 'me/settings' && method === 'PATCH') {
@@ -246,6 +148,11 @@ export async function onRequest(ctx) {
       await env.DB.prepare('UPDATE people SET notify = ?, name = COALESCE(?, name) WHERE email = ?').bind(b.notify ? 1 : 0, clean(b.name, 100) || null, user.email).run()
       return json({ ok: true })
     }
+
+    const people = await peopleRoutes(ctx, user, path, method, q)
+    if (people) return people
+    const web = await websiteRoutes(ctx, user, path, method, q)
+    if (web) return web
 
     // Everything a client sees, in one call.
     if (path === 'overview' && method === 'GET') {
@@ -263,10 +170,17 @@ export async function onRequest(ctx) {
         user.admin ? env.DB.prepare('SELECT * FROM notes WHERE client_id = ? ORDER BY created_at DESC').bind(c.id).all() : Promise.resolve({ results: [] }),
         stats(env, c.id, 30),
       ])
+      const bp = blueprintFor(c)
+      const perms = {
+        billing: can(user, 'billing'), people: can(user, 'people'), enquiries: can(user, 'enquiries'), requests: can(user, 'requests'),
+        files: can(user, 'files'), approvals: can(user, 'approvals'),
+        website: !!bp && bp.sections.some((s) => can(user, `site:${s.key}`)),
+      }
+      const newEnq = perms.enquiries ? (await env.DB.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE client_id = ? AND status = 'new'").bind(c.id).first())?.n || 0 : 0
       const m = Object.fromEntries(msgs.results.map((r) => [r.request_id, r]))
       const reqs = requests.results.map((r) => ({ ...r, messages: m[r.id]?.n || 0, last_at: Math.max(r.updated_at || 0, m[r.id]?.last_at || 0, r.created_at) }))
-      if (!user.admin) delete c.check_at
-      return json({ client: c, updates: updates.results, requests: reqs, invoices: invoices.results, documents: documents.results, files: files.results.map(fileRow), approvals: approvals.results, people: people.results, notes: notes.results, stats: st })
+      if (!user.admin) { delete c.check_at; delete c.site_secret_hash }
+      return json({ perms, role: user.admin ? 'staff' : user.role, new_enquiries: newEnq, has_forms: !!bp?.forms, client: c, updates: updates.results, requests: reqs, invoices: perms.billing ? invoices.results : [], documents: documents.results, files: files.results.map(fileRow), approvals: approvals.results, people: people.results, notes: notes.results, stats: st })
     }
 
     if (path === 'stats' && method === 'GET') {
@@ -279,6 +193,7 @@ export async function onRequest(ctx) {
     if (path === 'requests' && method === 'POST') {
       const b = await body(request)
       const c = await clientFor(env, user, b.client)
+      need(user, 'requests')
       const message = clean(b.message, 4000)
       if (message.length < 3) throw new Err(400, 'Tell us what you need changing.')
       const kind = ['hours', 'offer', 'menu', 'photos', 'other'].includes(b.kind) ? b.kind : 'other'
@@ -305,6 +220,7 @@ export async function onRequest(ctx) {
         return json({ request: r, messages: m.results, files: f.results.map(fileRow) })
       }
       if (method === 'POST') {
+        need(user, 'requests')
         const b = await body(request)
         const text = clean(b.body, 4000)
         const status = user.admin && ['open', 'in_progress', 'done'].includes(b.status) ? b.status : null
@@ -327,6 +243,7 @@ export async function onRequest(ctx) {
     // ---------------- files
     if (path === 'files' && method === 'POST') {
       const c = await clientFor(env, user, q.get('client'))
+      need(user, 'files')
       const name = clean(decodeURIComponent(request.headers.get('x-file-name') || ''), 180).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_') || 'file'
       const ext = (name.split('.').pop() || '').toLowerCase()
       let type = String(request.headers.get('content-type') || '').split(';')[0].toLowerCase()
@@ -369,6 +286,7 @@ export async function onRequest(ctx) {
         })
       }
       if (method === 'DELETE') {
+        need(user, 'files')
         if (!user.admin && f.staff) throw new Err(403, 'Only DH can remove files we added.')
         await env.DB.batch([
           env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ?').bind(f.id),
@@ -386,6 +304,7 @@ export async function onRequest(ctx) {
       if (!a) throw new Err(404, 'Not found.')
       const c = await clientFor(env, user, a.client_id)
       if (c.id !== a.client_id) throw new Err(404, 'Not found.')
+      need(user, 'approvals')
       const b = await body(request)
       const decision = b.decision === 'approved' ? 'approved' : 'changes'
       const response = clean(b.comment, 3000)
@@ -484,6 +403,13 @@ export async function onRequest(ctx) {
       const has = (k) => k in b
       const stage = STAGES.includes(b.stage) ? b.stage : c.stage
       const renews = has('plan_renews') ? (/^\d{4}-\d{2}-\d{2}$/.test(String(b.plan_renews || '')) ? b.plan_renews : null) : c.plan_renews
+      const slug = has('slug') ? (clean(b.slug, 40).toLowerCase() || null) : c.slug
+      if (slug && !/^[a-z0-9][a-z0-9-]{1,39}$/.test(slug)) throw new Err(400, 'The sign-in link name can only use a-z, 0-9 and dashes.')
+      if (slug && ['api', 'assets', 'admin', 'staff', 't', 'favicon'].includes(slug)) throw new Err(400, 'Pick another sign-in link name.')
+      if (slug && slug !== c.slug && await env.DB.prepare('SELECT 1 FROM clients WHERE slug = ? AND id != ?').bind(slug, c.id).first()) throw new Err(409, 'Another client already has that sign-in link.')
+      const blueprint = has('blueprint') ? (blueprintFor({ blueprint: b.blueprint }) ? b.blueprint : null) : c.blueprint
+      const siteOrigin = has('site_origin') ? (url(b.site_origin)?.replace(/\/+$/, '') || null) : c.site_origin
+      await env.DB.prepare('UPDATE clients SET slug = ?, blueprint = ?, site_origin = ? WHERE id = ?').bind(slug, blueprint, siteOrigin, c.id).run()
       await env.DB.prepare('UPDATE clients SET business = ?, site_url = ?, preview_url = ?, status = ?, plan = ?, stage = ?, plan_renews = ?, check_at = NULL WHERE id = ?')
         .bind(
           has('business') ? clean(b.business, 120) || c.business : c.business,
@@ -495,31 +421,6 @@ export async function onRequest(ctx) {
         ).run()
       await log(env, user, c.id, stage !== c.stage ? `Moved the project to ${stage}` : 'Edited the client details')
       if (stage !== c.stage) notifyClient(ctx, c, 'stage', `Your project has moved to: ${stage[0].toUpperCase()}${stage.slice(1)}`, has('status') ? clean(b.status, 300) : c.status || '')
-      return json({ ok: true })
-    }
-
-    if (path === 'admin/people' && method === 'POST') {
-      const b = await body(request)
-      const c = await clientFor(env, user, b.client)
-      const email = clean(b.email, 200).toLowerCase()
-      if (!isEmail(email)) throw new Err(400, 'Enter their email address.')
-      if (await isStaff(env, email)) throw new Err(400, 'That is a staff address.')
-      const taken = await env.DB.prepare('SELECT client_id FROM people WHERE email = ?').bind(email).first()
-      if (taken && taken.client_id !== c.id) throw new Err(409, 'That email is already set up for another client.')
-      await env.DB.prepare('INSERT INTO people (email, client_id, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET name = excluded.name')
-        .bind(email, c.id, clean(b.name, 100) || null, Date.now()).run()
-      await log(env, user, c.id, `Gave ${email} access`)
-      let invited = false
-      if (b.invite) invited = await mail(env, request, 'invite', email, { name: clean(b.name, 100), business: c.business })
-      return json({ ok: true, invited })
-    }
-
-    if (path === 'admin/people' && method === 'DELETE') {
-      const email = clean(q.get('email'), 200).toLowerCase()
-      const p = await env.DB.prepare('SELECT client_id FROM people WHERE email = ?').bind(email).first()
-      await env.DB.prepare('DELETE FROM people WHERE email = ?').bind(email).run()
-      await env.DB.prepare('DELETE FROM sessions WHERE email = ?').bind(email).run()
-      await log(env, user, p?.client_id, `Removed ${email}'s access`)
       return json({ ok: true })
     }
 

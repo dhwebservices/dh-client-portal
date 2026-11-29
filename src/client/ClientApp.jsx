@@ -10,6 +10,9 @@ import Billing from './Billing'
 import Help from './Help'
 import Settings from './Settings'
 import Notes from './Notes'
+import Editor from './Editor'
+import Enquiries from './Enquiries'
+import People from './People'
 
 /**
  * Everything for one client. Clients see it for their own business; staff
@@ -21,23 +24,26 @@ export default function ClientApp({ me, clientId, admin = false, onBack }) {
   const load = () => api(`overview${clientId ? `?client=${clientId}` : ''}`).then(setData).catch((e) => setError(e.message))
   useEffect(() => { setData(null); load() }, [clientId])
 
-  const keys = ['home', 'website', 'requests', 'files', 'project', 'billing', ...(admin ? ['notes'] : ['help', 'settings'])]
+  const keys = ['home', 'edit', 'enquiries', 'website', 'requests', 'files', 'project', 'billing', 'people', ...(admin ? ['notes'] : ['help', 'settings'])]
   const [tab, go] = useHashTab(admin ? `c/${clientId}/` : '', keys, 'home')
 
   if (error) return <p className="error">{error}</p>
   if (!data) return <p className="hint">Loading…</p>
 
-  const { client, requests, invoices, approvals } = data
+  const { client, requests, invoices, approvals, perms } = data
   const openReq = requests.filter((r) => r.status !== 'done').length
   const due = invoices.filter((i) => i.status === 'due').length
   const pending = approvals.filter((a) => a.status === 'pending').length
   const tabs = [
     ['home', 'Home'],
-    ['website', 'Website'],
+    ...(perms.website ? [['edit', 'Edit website']] : []),
+    ...(perms.enquiries && data.has_forms ? [['enquiries', 'Enquiries', data.new_enquiries || null]] : []),
+    ['website', perms.website ? 'Visits' : 'Website'],
     ['requests', 'Requests', openReq || null],
     ['files', 'Files'],
-    ['project', 'Project', pending || null],
-    ['billing', 'Billing', due || null],
+    ...(client.stage !== 'live' || approvals.length ? [['project', 'Project', pending || null]] : []),
+    ...(perms.billing ? [['billing', 'Billing', due || null]] : []),
+    ...(perms.people && !admin ? [['people', 'People']] : []),
     ...(admin ? [['notes', 'Access & notes']] : [['help', 'Help'], ['settings', 'Settings']]),
   ]
   const props = { me, data, admin, clientId: client.id, reload: load, go }
@@ -51,11 +57,14 @@ export default function ClientApp({ me, clientId, admin = false, onBack }) {
       </div>
       <Tabs tabs={tabs} tab={tab} go={go} label={client.business} />
       {tab === 'home' && <Home {...props} />}
+      {tab === 'edit' && perms.website && <Editor clientId={admin ? client.id : null} admin={admin} />}
+      {tab === 'enquiries' && perms.enquiries && <Enquiries {...props} clientId={admin ? client.id : null} />}
       {tab === 'website' && <Website {...props} />}
+      {tab === 'people' && perms.people && !admin && <People me={me} />}
       {tab === 'requests' && <Requests {...props} />}
       {tab === 'files' && <Files {...props} />}
       {tab === 'project' && <Project {...props} />}
-      {tab === 'billing' && <Billing {...props} />}
+      {tab === 'billing' && perms.billing && <Billing {...props} />}
       {tab === 'help' && <Help {...props} />}
       {tab === 'settings' && <Settings {...props} />}
       {tab === 'notes' && <Notes {...props} />}

@@ -2,9 +2,12 @@
 
 https://app.dhwebsiteservices.co.uk. This is the Cloudflare Pages project `dh-client-portal`. A push to `main` deploys it.
 
-- **Sign-in:** the client enters their email and we email them a 6-digit code. There are no passwords and no Microsoft accounts.
-  - Codes last 10 minutes. After 5 wrong tries the email is locked for 15 minutes.
-  - Sessions last 30 days, in an HttpOnly cookie.
+- **Sign-in (since 29 Nov 2026):** email and password (`lib/auth.js`). Passwords are PBKDF2-SHA256, 100,000 rounds, random salt.
+  - Nobody chooses a password for anyone. People get a single-use link: an invite lasts 7 days, a reset 2 hours. Staff set theirs with "Forgot your password?".
+  - 8 wrong passwords for an email in an hour locks it for the hour and alerts clients@. 30 failures from one connection in an hour blocks it.
+  - Each client has a branded sign-in link, `app.dhwebsiteservices.co.uk/<slug>`.
+  - Sessions last 30 days, in an HttpOnly cookie. Changing a password signs out everywhere else.
+- **Roles inside a client** (`lib/core.js`): admin (everything, including Billing and People), editor (website, enquiries, requests), limited (only the website sections ticked), viewer (read only). The server checks them on every call.
 - **Data:** stored in the private D1 database `dh-client-area` (`schema.sql`). Only this project's Functions can read it, so none of it is in the shared Supabase.
 - **Staff:** owners (`OWNERS` in wrangler.toml, David) and anyone an owner adds on the **Team** page (the `staff` table) see every client and can edit. Only owners can add or remove staff, and removing someone signs them out at once. Staff can:
   - website links and the "now" line;
@@ -38,10 +41,21 @@ https://app.dhwebsiteservices.co.uk. This is the Cloudflare Pages project `dh-cl
 
 **Database changes:** go in `migrations/`. Apply them with `npx wrangler d1 execute dh-client-area --remote --file migrations/000N_x.sql`. Keep them additive (no drops or renames), because preview branches share the production database: the account is at its D1 limit, so there's no separate preview database.
 
+## Website platform (since 29 Nov 2026)
+Clients on the platform edit their own website here. There's no separate admin on their site.
+- **Blueprints** (`lib/blueprints.js`) say what each client can edit: sections, collections and fields, plus the rules every save is checked against. RCT Pride is `rctpride`.
+- **Content** is in `site_content`. Every save keeps the previous value in `site_versions` (the last 30), which is what Undo uses. Photos go in `site_photos` and `site_photo_chunks`.
+- **The site kit** on the client's site (RCT-Pride `lib/kit.js`) fetches `GET /api/site/content` using the site key plus a secret. Only the secret's sha256 is stored here, as `clients.site_secret_hash`.
+  - It caches for 20s in memory and 60s at the edge, and keeps a last-good copy in its own KV. If app. is down, the site keeps working.
+  - After a save, app. POSTs `<site_origin>/dh-kit/refresh`, signed with sha256(hash:timestamp), so changes show within seconds.
+- **Enquiries:** site forms are copied to `POST /api/site/enquiry` and show on the Enquiries tab.
+- **Staff setup:** set this per client under Access & notes → Website platform: the sign-in link, editor and site address, plus "Make a new secret". The secret goes on the site with `wrangler pages secret put DH_SITE_SECRET`.
+
 ## Local
 ```
 npm install && npm run build
 npx wrangler d1 execute dh-client-area --local --file schema.sql
 npx wrangler d1 execute dh-client-area --local --file migrations/0002_features.sql
-npx wrangler pages dev dist --binding DEV_ECHO=1 --port 8788   # codes are returned instead of emailed
+npx wrangler d1 execute dh-client-area --local --file migrations/0003_platform.sql
+npx wrangler pages dev dist --binding DEV_ECHO=1 --port 8788   # set-password links are returned instead of emailed
 ```

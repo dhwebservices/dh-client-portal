@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
-import SignIn from './SignIn'
+import SignIn, { SetPassword, setToken } from './SignIn'
 import ClientApp from './client/ClientApp'
 import Staff from './staff/Staff'
 
@@ -33,6 +33,7 @@ export default function App() {
     setMe(null)
   }
 
+  if (setToken()) return <SetPassword onDone={load} />
   if (me === undefined) return null
   if (!me) return <SignIn onDone={load} />
 

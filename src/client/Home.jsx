@@ -26,7 +26,7 @@ export default function Home({ me, data, admin, go }) {
           <h2>{admin ? 'Waiting for the client' : 'Waiting for you'}</h2>
           <ul className="todo">
             {todo.map((t) => (
-              <li key={t.key}><button className="todo__item" onClick={() => go(t.tab)}><span className={`dot dot--${t.tone}`} />{t.text}<span className="todo__go">→</span></button></li>
+              <li key={t.key}><button className="todo__item" onClick={() => go(t.tab)}><span className={`dot dot--${t.tone}`} />{t.text}<span className="todo__go">Open</span></button></li>
             ))}
           </ul>
         </section>
@@ -48,11 +48,19 @@ export default function Home({ me, data, admin, go }) {
           <span className="kpi__value">{stats.tracking || stats.this_month.views ? stats.this_month.views.toLocaleString('en-GB') : '–'}</span>
           <span className="meta">{stats.last_month.views ? `Last month: ${stats.last_month.views.toLocaleString('en-GB')}` : stats.tracking ? 'First month of stats' : 'Stats start once tracking is on'}</span>
         </button>
-        <button className="kpi" onClick={() => go('website')}>
-          <span className="kpi__label">Enquiries this month</span>
-          <span className="kpi__value">{stats.tracking || stats.this_month.enquiries ? stats.this_month.enquiries : '–'}</span>
-          <span className="meta">From your website’s contact form</span>
-        </button>
+        {data.has_forms && data.perms.enquiries ? (
+          <button className="kpi" onClick={() => go('enquiries')}>
+            <span className="kpi__label">New enquiries</span>
+            <span className="kpi__value">{data.new_enquiries}</span>
+            <span className="meta">From the forms on your website</span>
+          </button>
+        ) : (
+          <button className="kpi" onClick={() => go('website')}>
+            <span className="kpi__label">Enquiries this month</span>
+            <span className="kpi__value">{stats.tracking || stats.this_month.enquiries ? stats.this_month.enquiries : '–'}</span>
+            <span className="meta">From your website’s contact form</span>
+          </button>
+        )}
         <button className="kpi" onClick={() => go('requests')}>
           <span className="kpi__label">Open requests</span>
           <span className="kpi__value">{requests.filter((r) => r.status !== 'done').length}</span>

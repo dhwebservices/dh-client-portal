@@ -186,7 +186,7 @@ function ListEditor({ name, c, value, meta, undo, site, clientId, reload }) {
                 <div className="item">
                   <button className="item__open" onClick={() => setOpen(item.id)} aria-label={`Edit ${item[c.summary?.title || c.fields[0][0]] || 'item'}`}><Summary c={c} item={item} site={site} /></button>
                   <span className="item__acts">
-                    {c.sortable && <><button className="iconbtn" aria-label="Move up" disabled={busy} onClick={() => move(item.id, -1)}>↑</button><button className="iconbtn" aria-label="Move down" disabled={busy} onClick={() => move(item.id, 1)}>↓</button></>}
+                    {c.sortable && <><button className="link link--quiet" disabled={busy} onClick={() => move(item.id, -1)}>Up</button><button className="link link--quiet" disabled={busy} onClick={() => move(item.id, 1)}>Down</button></>}
                     {confirm === item.id
                       ? <><button className="link" disabled={busy} onClick={() => remove(item.id)}>Yes, remove</button><button className="link link--quiet" onClick={() => setConfirm(null)}>Keep</button></>
                       : <button className="link link--quiet" onClick={() => setConfirm(item.id)}>Remove</button>}

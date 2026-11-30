@@ -150,7 +150,8 @@ function StripeLink({ client, clientId, reload }) {
           <div className="actions">
             <button className="btn btn--small" onClick={find} disabled={busy}>Find them in Stripe</button>
           </div>
-          {found && (found.customers.length === 0
+          {found && !found.on && <p className="meta" style={{ marginTop: 10 }}>Stripe isn’t connected to the client area yet (STRIPE_KEY isn’t set).</p>}
+          {found && found.on && (found.customers.length === 0
             ? <p className="meta" style={{ marginTop: 10 }}>No Stripe customer with {found.emails.join(', ') || 'their email'}. They appear once they pay through an order link, or paste the ID below.</p>
             : <ul className="list" style={{ marginTop: 10 }}>{found.customers.map((cu) => (
                 <li key={cu.id} className="inv"><div><p style={{ fontWeight: 600 }}>{cu.name || cu.email}</p><p className="meta">{cu.email} · {cu.id}</p></div><button className="btn btn--small" onClick={() => link(cu.id)} disabled={busy}>Link</button></li>

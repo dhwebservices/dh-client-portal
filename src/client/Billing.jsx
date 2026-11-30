@@ -35,6 +35,10 @@ export default function Billing({ data, admin, clientId, reload }) {
         {paid.length === 0 ? <p className="empty">Paid invoices and receipts will be kept here.</p> : <InvoiceList list={paid} admin={admin} reload={reload} />}
       </section>
 
+      {!admin && client.stripe_customer && <PaymentDetails clientId={clientId} />}
+
+      {admin && <StripeLink client={client} clientId={clientId} reload={reload} />}
+
       {!admin && client.plan && (
         <section className="section">
           <h2>About your care plan</h2>
@@ -62,9 +66,10 @@ function InvoiceList({ list, admin, reload }) {
               <span className={`pill ${cls}`}>{label}</span>
               {inv.status === 'due' && inv.pay_url && <a className="btn btn--small" href={inv.pay_url} target="_blank" rel="noreferrer">Pay by card</a>}
               {inv.file_url && <a className="link" href={inv.file_url} target="_blank" rel="noreferrer">{inv.status === 'paid' ? 'Receipt / invoice' : 'View invoice'}</a>}
-              {admin && inv.status === 'due' && <button className="link" onClick={() => mark(inv.id, 'paid')}>Mark paid</button>}
-              {admin && inv.status === 'paid' && <button className="link" onClick={() => mark(inv.id, 'due')}>Mark unpaid</button>}
-              {admin && <button className="link" style={{ color: 'var(--mid)' }} onClick={() => mark(inv.id, 'void')}>Remove</button>}
+              {admin && inv.stripe_id && <span className="meta">From Stripe</span>}
+              {admin && !inv.stripe_id && inv.status === 'due' && <button className="link" onClick={() => mark(inv.id, 'paid')}>Mark paid</button>}
+              {admin && !inv.stripe_id && inv.status === 'paid' && <button className="link" onClick={() => mark(inv.id, 'due')}>Mark unpaid</button>}
+              {admin && !inv.stripe_id && <button className="link" style={{ color: 'var(--mid)' }} onClick={() => mark(inv.id, 'void')}>Remove</button>}
             </div>
           </li>
         )
@@ -95,5 +100,69 @@ function NewInvoice({ clientId, reload }) {
       </Saver>
       <button className="link" onClick={() => setOpen(false)}>Close</button>
     </div>
+  )
+}
+
+function PaymentDetails({ clientId }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const open = async () => {
+    setBusy(true); setErr('')
+    try {
+      const r = await api('billing/portal', { method: 'POST', body: { client: clientId } })
+      window.location.href = r.url
+    } catch (e) { setErr(e.message); setBusy(false) }
+  }
+  return (
+    <section className="section">
+      <h2>Payment details</h2>
+      <p className="hint" style={{ marginBottom: 12 }}>Change your card or Direct Debit, or download past receipts. This opens Stripe, who handle our payments, so your card details never pass through us.</p>
+      <button className="btn" onClick={open} disabled={busy}>{busy ? 'Opening…' : 'Update payment details'}</button>
+      {err && <p className="error" style={{ marginTop: 10 }}>{err}</p>}
+    </section>
+  )
+}
+
+function StripeLink({ client, clientId, reload }) {
+  const [found, setFound] = useState(null)
+  const [id, setId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const run = async (fn) => { setBusy(true); setErr(''); try { await fn() } catch (e) { setErr(e.message) } setBusy(false) }
+  const find = () => run(async () => setFound(await api(`admin/stripe/find?client=${clientId}`)))
+  const link = (customer) => run(async () => { await api('admin/stripe/link', { method: 'POST', body: { client: clientId, customer } }); setFound(null); setId(''); reload() })
+  const sync = () => run(async () => { await api('admin/stripe/sync', { method: 'POST', body: { client: clientId } }); reload() })
+  return (
+    <section className="section">
+      <h2>Stripe</h2>
+      {client.stripe_customer ? (
+        <>
+          <p className="hint" style={{ marginBottom: 12 }}>Linked to <b>{client.stripe_customer}</b>. Invoices and the care plan come from Stripe and update by themselves when a payment lands.{client.stripe_synced_at ? ` Last checked ${new Date(client.stripe_synced_at).toLocaleString('en-GB')}.` : ''}</p>
+          <div className="actions">
+            <button className="btn btn--small" onClick={sync} disabled={busy}>Check Stripe now</button>
+            <a className="link" href={`https://dashboard.stripe.com/customers/${client.stripe_customer}`} target="_blank" rel="noreferrer">Open in Stripe</a>
+            <button className="link" style={{ color: 'var(--mid)' }} onClick={() => link(null)} disabled={busy}>Unlink</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="hint" style={{ marginBottom: 12 }}>Not linked. Once linked, this client’s Stripe invoices and care plan show here, and they can update their own payment details.</p>
+          <div className="actions">
+            <button className="btn btn--small" onClick={find} disabled={busy}>Find them in Stripe</button>
+          </div>
+          {found && !found.on && <p className="meta" style={{ marginTop: 10 }}>Stripe isn’t connected to the client area yet (STRIPE_KEY isn’t set).</p>}
+          {found && found.on && (found.customers.length === 0
+            ? <p className="meta" style={{ marginTop: 10 }}>No Stripe customer with {found.emails.join(', ') || 'their email'}. They appear once they pay through an order link, or paste the ID below.</p>
+            : <ul className="list" style={{ marginTop: 10 }}>{found.customers.map((cu) => (
+                <li key={cu.id} className="inv"><div><p style={{ fontWeight: 600 }}>{cu.name || cu.email}</p><p className="meta">{cu.email} · {cu.id}</p></div><button className="btn btn--small" onClick={() => link(cu.id)} disabled={busy}>Link</button></li>
+              ))}</ul>)}
+          <div className="row" style={{ marginTop: 12 }}>
+            <div className="field"><label>Or paste a Stripe customer ID</label><input value={id} onChange={(e) => setId(e.target.value.trim())} placeholder="cus_…" /></div>
+          </div>
+          {id && <button className="btn btn--small" onClick={() => link(id)} disabled={busy}>Link {id}</button>}
+        </>
+      )}
+      {err && <p className="error" style={{ marginTop: 10 }}>{err}</p>}
+    </section>
   )
 }

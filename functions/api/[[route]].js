@@ -25,6 +25,7 @@ const EXT_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', web
 import { DAY, json, Err, sha, token, clean, url, ymdOf, monthOf, body, owners, isEmail, isStaff, whoAmI, mail, clientFor, log, notifyClient, alertUs, can, need, COOKIE, cookie, setCookie } from '../../lib/core.js'
 import { authRoutes, peopleRoutes } from '../../lib/auth.js'
 import { siteRoutes, websiteRoutes, blueprintFor } from '../../lib/website.js'
+import { stripeOn, syncStripe, portalLink, findCustomers, checkCustomer, verifyEvent, eventNote } from '../../lib/stripe.js'
 
 // Up/down check, at most every 10 minutes per client.
 async function checkSite(env, c) {
@@ -119,6 +120,27 @@ export async function onRequest(ctx) {
     const site = await siteRoutes(ctx, path, method)
     if (site) return site
 
+    // ---------------- Stripe tells us about payments (signed by Stripe)
+    if (path === 'stripe/webhook' && method === 'POST') {
+      const ev = await verifyEvent(env, request)
+      const o = ev.data?.object || {}
+      const cus = typeof o.customer === 'string' ? o.customer : o.customer?.id
+      const c = cus && await env.DB.prepare('SELECT * FROM clients WHERE stripe_customer = ?').bind(cus).first()
+      if (!c) return json({ ok: true, ignored: true })
+      await syncStripe(env, c, { force: true }).catch((e) => console.warn('stripe sync', String(e)))
+      const note = eventNote(ev)
+      if (note) {
+        const seen = await env.DB.prepare("SELECT 1 FROM activity WHERE client_id = ? AND action = ?").bind(c.id, `Stripe ${ev.id}`).first().catch(() => null)
+        if (!seen) {
+          await env.DB.prepare('INSERT INTO updates (id, client_id, body, author, created_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), c.id, `${note.title}. ${note.text}`.trim(), 'DH Website Services', Date.now()).run()
+          await log(env, { name: 'Stripe', email: 'stripe' }, c.id, `Stripe ${ev.id}`)
+          notifyClient(ctx, c, note.kind, note.title, note.text)
+          if (note.us) alertUs(ctx, { name: 'Stripe', email: 'billing' }, c, note.title, note.text)
+        }
+      }
+      return json({ ok: true })
+    }
+
     // Writes need this header, which a cross-site form can't send.
     if (method !== 'GET' && request.headers.get('x-dhc') !== '1') throw new Err(400, 'Bad request.')
 
@@ -158,6 +180,7 @@ export async function onRequest(ctx) {
     if (path === 'overview' && method === 'GET') {
       let c = await clientFor(env, user, q.get('client'))
       c = await checkSite(env, c)
+      c = await syncStripe(env, c).catch((e) => { console.warn('stripe sync', String(e)); return c })
       const [updates, requests, msgs, invoices, documents, files, approvals, people, notes, st] = await Promise.all([
         env.DB.prepare('SELECT * FROM updates WHERE client_id = ? ORDER BY created_at DESC LIMIT 50').bind(c.id).all(),
         env.DB.prepare('SELECT * FROM requests WHERE client_id = ? ORDER BY created_at DESC LIMIT 100').bind(c.id).all(),
@@ -423,6 +446,47 @@ export async function onRequest(ctx) {
         ).run()
       await log(env, user, c.id, stage !== c.stage ? `Moved the project to ${stage}` : 'Edited the client details')
       if (stage !== c.stage) notifyClient(ctx, c, 'stage', `Your project has moved to: ${stage[0].toUpperCase()}${stage.slice(1)}`, has('status') ? clean(b.status, 300) : c.status || '')
+      return json({ ok: true })
+    }
+
+    // ---------------- Stripe billing
+    if (path === 'billing/portal' && method === 'POST') {
+      need(user, 'billing')
+      const b = await body(request)
+      const c = await clientFor(env, user, b.client)
+      const back = `${env.APP_URL}${c.slug ? `/${c.slug}` : ''}`
+      return json({ url: await portalLink(env, c, back) })
+    }
+    if (path === 'admin/stripe/find' && method === 'GET') {
+      if (!user.admin) throw new Err(403, 'Staff only.')
+      const c = await clientFor(env, user, q.get('client'))
+      const { results } = await env.DB.prepare('SELECT email FROM people WHERE client_id = ?').bind(c.id).all()
+      const emails = [...new Set([c.email, ...results.map((r) => r.email)].filter(Boolean).map((e) => String(e).toLowerCase()))]
+      return json({ on: stripeOn(env), emails, customers: stripeOn(env) ? await findCustomers(env, emails) : [] })
+    }
+    if (path === 'admin/stripe/link' && method === 'POST') {
+      if (!user.admin) throw new Err(403, 'Staff only.')
+      const b = await body(request)
+      const c = await clientFor(env, user, b.client)
+      if (b.customer) {
+        const cu = await checkCustomer(env, b.customer)
+        const other = await env.DB.prepare('SELECT business FROM clients WHERE stripe_customer = ? AND id != ?').bind(cu.id, c.id).first()
+        if (other) throw new Err(409, `That Stripe customer is already linked to ${other.business}.`)
+        await env.DB.prepare('UPDATE clients SET stripe_customer = ?, stripe_synced_at = NULL WHERE id = ?').bind(cu.id, c.id).run()
+        await syncStripe(env, { ...c, stripe_customer: cu.id }, { force: true })
+        await log(env, user, c.id, `Linked Stripe customer ${cu.id}`)
+      } else {
+        await env.DB.prepare('UPDATE clients SET stripe_customer = NULL, stripe_synced_at = NULL WHERE id = ?').bind(c.id).run()
+        await env.DB.prepare("UPDATE invoices SET status = 'void' WHERE client_id = ? AND stripe_id IS NOT NULL").bind(c.id).run()
+        await log(env, user, c.id, 'Unlinked Stripe')
+      }
+      return json({ ok: true })
+    }
+    if (path === 'admin/stripe/sync' && method === 'POST') {
+      if (!user.admin) throw new Err(403, 'Staff only.')
+      const b = await body(request)
+      const c = await clientFor(env, user, b.client)
+      await syncStripe(env, c, { force: true })
       return json({ ok: true })
     }
 

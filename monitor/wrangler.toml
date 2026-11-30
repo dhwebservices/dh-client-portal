@@ -1,0 +1,15 @@
+name = "dh-client-monitor"
+main = "index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# No cron here: the account's 5 free cron triggers are taken. GitHub Actions
+# calls /run every 5 minutes (.github/workflows/monitor.yml).
+
+[vars]
+MAIL_RELAY = "https://www.dhwebsiteservices.co.uk/api/client-mail"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dh-client-area"
+database_id = "937d115a-d015-4c49-b795-5b44bba9ba6f"
